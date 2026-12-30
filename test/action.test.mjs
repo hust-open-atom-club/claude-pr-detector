@@ -91,7 +91,7 @@ test('invalid event or missing token never sends a request', async () => {
   await assert.rejects(collect(event, { ...env, INPUT_TOKEN: '' }, unused), /token/);
 });
 
-function execute(t, ok, message = commit.commit.message, extra) {
+function execute(t, ok, message = commit.commit.message, extra, body = state.body) {
   const dir = mkdtempSync(join(tmpdir(), 'claude-pr-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const eventPath = join(dir, 'event.json');
@@ -103,7 +103,7 @@ function execute(t, ok, message = commit.commit.message, extra) {
     patch: '@@ -0,0 +1,20 @@\n' + Array(20).fill('+if x { return }').join('\n') };
   writeFileSync(mock, ok ?
     'globalThis.fetch = async url => Response.json(url.includes("/files") ? ' + JSON.stringify([file]) +
-    ' : url.includes("/commits") ? ' + JSON.stringify([{...commit, commit:{message}}]) + ' : ' + JSON.stringify(state) + ');' :
+    ' : url.includes("/commits") ? ' + JSON.stringify([{...commit, commit:{message}}]) + ' : ' + JSON.stringify({ ...state, body }) + ');' :
     'globalThis.fetch = async () => { throw Error("fake-token hidden") };');
   const main = fileURLToPath(new URL('../src/main.mjs', import.meta.url));
   const child = spawnSync(process.execPath, ['--import', mock, main], {
@@ -153,6 +153,18 @@ test('weak references annotate changed lines with escaped path properties', t =>
   assert.equal(values.mentions, '1');
   assert.equal(json.mentions[0].line, 7);
   assert.match(log, /file=x%2Cy%25%0A%3A%3Aerror%3A%3Afoo.py,line=7::仅命中 Anthropic SDK/);
+  assert.doesNotMatch(log, /::error/);
+});
+
+test('template fixture emits only a keyword warning on its added line', t => {
+  const { values, log, json } = execute(t, true, 'add fixture', {
+    filename: 'example.ts', status: 'added', additions: 3, deletions: 0,
+    patch: '@@ -0,0 +1,3 @@\n+const fixture = `\n+// Generated with Claude Code using Opus\n+`;',
+  }, '');
+  assert.equal(values.attribution, 'none');
+  assert.equal(values.level, 'low');
+  assert.deepEqual(json.evidence, []);
+  assert.match(log, /::warning .*file=example\.ts,line=2::仅命中 Claude Code 关键词/);
   assert.doesNotMatch(log, /::error/);
 });
 

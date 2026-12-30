@@ -113,6 +113,57 @@ test('standalone comments in multiple languages are supported', () => {
   assert.equal(r.style.lines, 0);
 });
 
+test('template examples are references, never declarations or generated-file markers', () => {
+  for (const ext of ['js', 'ts', 'jsx', 'tsx', 'mjs', 'cjs', 'mts', 'cts']) {
+    const r = scan([file(['const fixture = `', '// Generated with Claude Code using Opus', '`;'], 'x.' + ext)]);
+    assert.equal(r.attribution, 'none', ext);
+    assert.equal(r.level, 'low');
+    assert.deepEqual(r.evidence, []);
+    assert.deepEqual(r.mentions.map(m => [m.line, m.signal]), [[2, 'Claude Code 关键词']]);
+  }
+  const r = scan([file(['const sample = String.raw`', '// @generated', '/* AI-Tool: Claude Code */',
+    '/* AI-Model: Claude Opus */', '`;', '// Generated with Claude Code using Opus'])]);
+  assert.deepEqual(r.mentions.map(m => m.line), [3, 4]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[6, 'high']]);
+});
+
+test('only new lines count when a template starts in diff context', () => {
+  const r = scan([{ filename: 'fixture.ts', status: 'modified', additions: 2, deletions: 1,
+    patch: ['@@ -8,4 +8,4 @@', ' const text = `', ' // Generated with Claude Code using Fable',
+      '-`', '+// Generated with Claude Code using Opus', ' trailing example',
+      '@@ -42,0 +43 @@', '+// Generated with Claude Code using Fable'].join('\n') }]);
+  assert.equal(r.scanned[0].additions, 2);
+  assert.deepEqual(r.mentions.map(m => m.line), [10]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[43, 'high']]);
+});
+
+test('a closing delimiter at the start of a partial hunk does not hide real comments', () => {
+  const r = scan([{ filename: 'fixture.ts', status: 'modified', additions: 1, deletions: 0,
+    patch: ['@@ -40,2 +40,3 @@', '   }', '   `)', '+// Generated with Claude Code using Opus'].join('\n') }]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[42, 'high']]);
+});
+
+test('distinguishes nested template text from JS expressions and comments', () => {
+  const r = scan([file([
+    'const text = `escaped \\` and \\${', '// Generated with Claude Code using Opus',
+    '${format({ value: `nested', '/* Generated with Claude Code using Fable */', '` })',
+    '// Generated with Claude Code using Opus', '}', '// Generated with Claude Code using Fable', '`;',
+    'const tick = "`"; /* ` */ const pattern = /[`]/; // `',
+    '// Generated with Claude Code using Opus',
+  ])]);
+  assert.deepEqual(r.mentions.map(m => m.line), [2, 4, 8]);
+  assert.deepEqual(r.evidence.map(e => e.line), [6, 11]);
+});
+
+test('a continued JS string and a regex containing a backtick do not change comment attribution', () => {
+  const r = scan([file([
+    'const text = "first line\\', '// Generated with Claude Code using Opus";',
+    'function tick() { return /[`]/; }', '// Generated with Claude Code using Opus',
+  ])]);
+  assert.deepEqual(r.mentions.map(m => m.line), [2]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[4, 'high']]);
+});
+
 test('style needs 20 effective lines, and one repetitive feature has limited influence', () => {
   assert.equal(scan([file(sample.slice(1))]).style.score, null);
   assert.equal(scan([file(sample)]).style.score, 0);
