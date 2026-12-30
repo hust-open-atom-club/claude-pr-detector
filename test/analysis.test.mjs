@@ -113,6 +113,111 @@ test('standalone comments in multiple languages are supported', () => {
   assert.equal(r.style.lines, 0);
 });
 
+test('template examples are references, never declarations or generated-file markers', () => {
+  for (const ext of ['js', 'ts', 'jsx', 'tsx', 'mjs', 'cjs', 'mts', 'cts']) {
+    const r = scan([file(['const fixture = `', '// Generated with Claude Code using Opus', '`;'], 'x.' + ext)]);
+    assert.equal(r.attribution, 'none', ext);
+    assert.equal(r.level, 'low');
+    assert.deepEqual(r.evidence, []);
+    assert.deepEqual(r.mentions.map(m => [m.line, m.signal]), [[2, 'Claude Code 关键词']]);
+  }
+  const r = scan([file(['const sample = String.raw`', '// @generated', '/* AI-Tool: Claude Code */',
+    '/* AI-Model: Claude Opus */', '`;', '// Generated with Claude Code using Opus'])]);
+  assert.deepEqual(r.mentions.map(m => m.line), [3, 4]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[6, 'high']]);
+});
+
+test('only new lines count when a template starts in diff context', () => {
+  const r = scan([{ filename: 'fixture.ts', status: 'modified', additions: 2, deletions: 1,
+    patch: ['@@ -8,4 +8,4 @@', ' const text = `', ' // Generated with Claude Code using Fable',
+      '-`', '+// Generated with Claude Code using Opus', ' trailing example',
+      '@@ -42,0 +43 @@', '+// Generated with Claude Code using Fable'].join('\n') }]);
+  assert.equal(r.scanned[0].additions, 2);
+  assert.deepEqual(r.mentions.map(m => m.line), [10]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[43, 'high']]);
+});
+
+test('a closing delimiter at the start of a partial hunk does not hide real comments', () => {
+  const r = scan([{ filename: 'fixture.ts', status: 'modified', additions: 1, deletions: 0,
+    patch: ['@@ -40,2 +40,3 @@', '   }', '   `)', '+// Generated with Claude Code using Opus'].join('\n') }]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[42, 'high']]);
+});
+
+test('distinguishes nested template text from JS expressions and comments', () => {
+  const r = scan([file([
+    'const text = `escaped \\` and \\${', '// Generated with Claude Code using Opus',
+    '${format({ value: `nested', '/* Generated with Claude Code using Fable */', '` })',
+    '// Generated with Claude Code using Opus', '}', '// Generated with Claude Code using Fable', '`;',
+    'const tick = "`"; /* ` */ const pattern = /[`]/; // `',
+    '// Generated with Claude Code using Opus',
+  ])]);
+  assert.deepEqual(r.mentions.map(m => m.line), [2, 4, 8]);
+  assert.deepEqual(r.evidence.map(e => e.line), [6, 11]);
+});
+
+test('a continued JS string and a regex containing a backtick do not change comment attribution', () => {
+  const r = scan([file([
+    'const text = "first line\\', '// Generated with Claude Code using Opus";',
+    'function tick() { return /[`]/; }', '// Generated with Claude Code using Opus',
+  ])]);
+  assert.deepEqual(r.mentions.map(m => m.line), [2]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[4, 'high']]);
+});
+
+test('regexes after control-flow headers do not open templates or mask generated markers', () => {
+  for (const header of ['if (enabled)', 'if /* why */ (check(nested()))', 'while (ok())',
+    'for (const value of values)', 'for await (const value of values)']) {
+    const r = scan([file([header + ' /`/.test(value);', '// Generated with Claude Code using Opus'])]);
+    assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[2, 'high']], header);
+  }
+  const generated = scan([file(['if (', '  enabled()', ') /`/.test(value);', '// @generated'])]);
+  assert.equal(generated.coverage, 'skipped');
+});
+
+test('a regex can follow a statement block without hiding real comments', () => {
+  for (const block of ['if (enabled) {}', 'function check() { return {} }', 'try {} catch {}', '{ run() }']) {
+    const r = scan([file([block, '/`/.test(value);', '// Generated with Claude Code using Opus'])]);
+    assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[3, 'high']], block);
+  }
+});
+
+test('ordinary parentheses and object expressions still allow division by a template literal', () => {
+  for (const value of ['getValue()', '(value)', 'rules.if(enabled)', '{ n: {} }']) {
+    const r = scan([file(['const result = ' + value + ' / `path/to', '// Generated with Claude Code using Opus', '`;'])]);
+    assert.equal(r.level, 'low', value);
+    assert.equal(r.attribution, 'none');
+  }
+});
+
+test('JSX text and tag attributes cannot open a JS template or claim authorship', () => {
+  for (const ext of ['jsx', 'tsx']) {
+    const name = 'example.' + ext;
+    const r = scan([file(['const el = <div>`</div>;', '// Generated with Claude Code using Opus'], name)]);
+    assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[2, 'high']], ext);
+    const nested = scan([file([
+      'const el = <><div title="a `">', '// Generated with Claude Code using Opus',
+      '<Item data={{ value: `fixture', '// Generated with Claude Code using Opus', '` }} />',
+      '{ok && <span>`</span>}', '</div></>;', '// Generated with Claude Code using Opus',
+    ], name)]);
+    assert.deepEqual(nested.mentions.map(m => m.line), [2, 4]);
+    assert.deepEqual(nested.evidence.map(e => [e.line, e.level]), [[8, 'high']]);
+  }
+});
+
+test('JSX attribute comments are real, including after a multiline attribute value', () => {
+  const r = scan([file(['const el = <Input title="text', '// Generated with Claude Code using Opus', '"',
+    '// Generated with Claude Code using Opus', '// A > and a " in a comment', 'disabled />',
+    '// Generated with Claude Code using Opus'], 'input.tsx')]);
+  assert.deepEqual(r.mentions.map(m => m.line), [2]);
+  assert.deepEqual(r.evidence.map(e => e.line), [4, 7]);
+});
+
+test('TSX generics and comparisons are not JSX elements', () => {
+  const r = scan([file(['const id = <T,>(x: T) => x;', 'const check = <T extends {}>(x: T) => a<b;',
+    '// Generated with Claude Code using Opus'], 'generic.tsx')]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[3, 'high']]);
+});
+
 test('style needs 20 effective lines, and one repetitive feature has limited influence', () => {
   assert.equal(scan([file(sample.slice(1))]).style.score, null);
   assert.equal(scan([file(sample)]).style.score, 0);
