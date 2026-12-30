@@ -13,15 +13,28 @@ export function isCandidate(file) {
 // its expression can contain both object literals and nested templates.
 function javascriptStrings(partial) {
   const expressions = [];
+  const controlParens = [];
   const regexp = /\/(?:\\.|[^/\\[]|\[(?:\\.|[^\]\\])*\])+\//y;
   const word = /[\w$]+/y;
   let quote = '', block = false;
+  let previous = '', allowRegexp = true;
+
+  // A statement (including a regex) can follow if (...), whereas a slash
+  // after a call or grouped expression means division. Ignore trivia here.
+  function token(value) {
+    if (previous === '.' && /^\w/.test(value)) value = 'property';
+    if (previous === 'for' && value === 'await') value = 'for';
+    if (value === '(') controlParens.push(/^(?:if|while|for|with)$/.test(previous));
+    if (value === ')') allowRegexp = controlParens.pop() ?? false;
+    else allowRegexp = /^(?:return|throw|yield|await|case|typeof|void|delete|instanceof|in|of|else|do|[([{,:;=!?&|+*%~^<>-])$/.test(value);
+    previous = value;
+  }
+
   return function startsInString(line) {
     const inside = !!quote;
     // The first visible delimiter may close a template opened before the hunk,
     // e.g. the final line of a multiline call argument followed by a comment.
     if (partial && !inside && !block && !expressions.length && /^\s*`[)\]},;]+\s*$/.test(line)) return false;
-    let allowRegexp = true;
     for (let i = 0; i < line.length; ++i) {
       const ch = line[i], next = line[i + 1];
       if (block) {
@@ -31,11 +44,11 @@ function javascriptStrings(partial) {
           if (++i === line.length || next === '\r') return inside; // Escaped newline.
         } else if (ch === quote) {
           quote = '';
-          allowRegexp = false;
+          token('string');
         } else if (quote === '`' && ch === '$' && next === '{') {
           expressions.push(0);
           quote = '';
-          allowRegexp = true;
+          token('{');
           ++i;
         }
       } else if (ch === '/' && next === '/') {
@@ -47,9 +60,9 @@ function javascriptStrings(partial) {
         quote = ch;
       } else if (!/\s/.test(ch)) {
         word.lastIndex = i;
-        const token = word.exec(line);
-        if (token) {
-          allowRegexp = /^(?:return|throw|yield|await|case|typeof|void|delete|instanceof|in|of)$/.test(token[0]);
+        const match = word.exec(line);
+        if (match) {
+          token(match[0]);
           i = word.lastIndex - 1;
           continue;
         }
@@ -57,7 +70,7 @@ function javascriptStrings(partial) {
           regexp.lastIndex = i;
           if (regexp.test(line)) {
             i = regexp.lastIndex - 1;
-            allowRegexp = false;
+            token('regexp');
             continue;
           }
         }
@@ -70,7 +83,7 @@ function javascriptStrings(partial) {
             quote = '`';
           }
         }
-        allowRegexp = /[([{,:;=!?&|+*%~^<>-]/.test(ch);
+        token(ch);
       }
     }
     if (quote !== '`') quote = '';

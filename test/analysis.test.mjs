@@ -164,6 +164,24 @@ test('a continued JS string and a regex containing a backtick do not change comm
   assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[4, 'high']]);
 });
 
+test('regexes after control-flow headers do not open templates or mask generated markers', () => {
+  for (const header of ['if (enabled)', 'if /* why */ (check(nested()))', 'while (ok())',
+    'for (const value of values)', 'for await (const value of values)']) {
+    const r = scan([file([header + ' /`/.test(value);', '// Generated with Claude Code using Opus'])]);
+    assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[2, 'high']], header);
+  }
+  const generated = scan([file(['if (', '  enabled()', ') /`/.test(value);', '// @generated'])]);
+  assert.equal(generated.coverage, 'skipped');
+});
+
+test('ordinary parentheses still allow division by a template literal', () => {
+  for (const value of ['getValue()', '(value)', 'rules.if(enabled)']) {
+    const r = scan([file(['const result = ' + value + ' / `path/to', '// Generated with Claude Code using Opus', '`;'])]);
+    assert.equal(r.level, 'low', value);
+    assert.equal(r.attribution, 'none');
+  }
+});
+
 test('style needs 20 effective lines, and one repetitive feature has limited influence', () => {
   assert.equal(scan([file(sample.slice(1))]).style.score, null);
   assert.equal(scan([file(sample)]).style.score, 0);
