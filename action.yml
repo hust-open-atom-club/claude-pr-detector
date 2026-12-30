@@ -1,0 +1,32 @@
+name: Claude PR Detector
+description: Report Claude Code and Claude model attribution separately from style signals on changed lines.
+branding:
+  icon: search
+  color: purple
+inputs:
+  token:
+    description: GitHub token with read access to pull requests.
+    default: ${{ github.token }}
+  style-reference:
+    description: Optional JSON counts per style score band from independently labeled PRs. See README.
+    default: ''
+outputs:
+  level:
+    description: 'Highest Claude alert: high, medium, low, info, or unknown if the check is unavailable.'
+  mentions:
+    description: Number of changed lines with a keyword or SDK reference outside explicit claims.
+  attribution:
+    description: 'Declared evidence scope: code-comment, commit, pr-only, none, or unknown.'
+  style-score:
+    description: 'Heuristic Claude style similarity (0–100), empty if the sample is insufficient.'
+  style-match:
+    description: 'Whether the style score reaches the review threshold, empty for insufficient samples. Advisory only.'
+  style-rate:
+    description: 'Reference frequency (0–1), empty without enough labeled observations.'
+  coverage:
+    description: 'complete, partial, skipped, or unavailable.'
+  report-path:
+    description: Absolute path of the JSON report on the runner.
+runs:
+  using: node24
+  main: src/main.mjs
