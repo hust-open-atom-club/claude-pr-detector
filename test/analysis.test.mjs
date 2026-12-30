@@ -174,12 +174,48 @@ test('regexes after control-flow headers do not open templates or mask generated
   assert.equal(generated.coverage, 'skipped');
 });
 
-test('ordinary parentheses still allow division by a template literal', () => {
-  for (const value of ['getValue()', '(value)', 'rules.if(enabled)']) {
+test('a regex can follow a statement block without hiding real comments', () => {
+  for (const block of ['if (enabled) {}', 'function check() { return {} }', 'try {} catch {}', '{ run() }']) {
+    const r = scan([file([block, '/`/.test(value);', '// Generated with Claude Code using Opus'])]);
+    assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[3, 'high']], block);
+  }
+});
+
+test('ordinary parentheses and object expressions still allow division by a template literal', () => {
+  for (const value of ['getValue()', '(value)', 'rules.if(enabled)', '{ n: {} }']) {
     const r = scan([file(['const result = ' + value + ' / `path/to', '// Generated with Claude Code using Opus', '`;'])]);
     assert.equal(r.level, 'low', value);
     assert.equal(r.attribution, 'none');
   }
+});
+
+test('JSX text and tag attributes cannot open a JS template or claim authorship', () => {
+  for (const ext of ['jsx', 'tsx']) {
+    const name = 'example.' + ext;
+    const r = scan([file(['const el = <div>`</div>;', '// Generated with Claude Code using Opus'], name)]);
+    assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[2, 'high']], ext);
+    const nested = scan([file([
+      'const el = <><div title="a `">', '// Generated with Claude Code using Opus',
+      '<Item data={{ value: `fixture', '// Generated with Claude Code using Opus', '` }} />',
+      '{ok && <span>`</span>}', '</div></>;', '// Generated with Claude Code using Opus',
+    ], name)]);
+    assert.deepEqual(nested.mentions.map(m => m.line), [2, 4]);
+    assert.deepEqual(nested.evidence.map(e => [e.line, e.level]), [[8, 'high']]);
+  }
+});
+
+test('JSX attribute comments are real, including after a multiline attribute value', () => {
+  const r = scan([file(['const el = <Input title="text', '// Generated with Claude Code using Opus', '"',
+    '// Generated with Claude Code using Opus', '// A > and a " in a comment', 'disabled />',
+    '// Generated with Claude Code using Opus'], 'input.tsx')]);
+  assert.deepEqual(r.mentions.map(m => m.line), [2]);
+  assert.deepEqual(r.evidence.map(e => e.line), [4, 7]);
+});
+
+test('TSX generics and comparisons are not JSX elements', () => {
+  const r = scan([file(['const id = <T,>(x: T) => x;', 'const check = <T extends {}>(x: T) => a<b;',
+    '// Generated with Claude Code using Opus'], 'generic.tsx')]);
+  assert.deepEqual(r.evidence.map(e => [e.line, e.level]), [[3, 'high']]);
 });
 
 test('style needs 20 effective lines, and one repetitive feature has limited influence', () => {
