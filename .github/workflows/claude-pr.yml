@@ -1,0 +1,22 @@
+name: Claude PR Detector
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: claude-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  claude-pr:
+    name: Scan PR for Claude
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - name: Report Claude attribution, style and references
+        uses: hust-open-atom-club/claude-pr-detector@b072c57ea6e9b5680ac7973d4e6823f6660b2c58 # v0.0.1-alpha
