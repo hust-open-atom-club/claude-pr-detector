@@ -90,7 +90,11 @@ node --test
 node calibration/evaluate.mjs --check
 ```
 
-本地测试使用构造的补丁和模拟的 API 响应，权重复算使用真实 PR 的特征计数，均无需联网。仓库的[测试工作流](.github/workflows/test.yml) 也在本项目 PR 上运行当前实现。目标项目本地安装时使用[基线工作流](examples/claude-pr.yml)。
+本地测试使用构造的补丁和模拟的 API 响应，权重复算使用真实 PR 的特征计数，均无需联网。仓库的[测试工作流](.github/workflows/test.yml) 在推送和 PR 中验证本次改动。
+
+本仓库的[独立 PR 检查](.github/workflows/claude-pr.yml)直接使用 [GitHub Marketplace 发布的 Claude PR Detector](https://github.com/marketplace/actions/claude-pr-detector)，固定到发布版本对应的完整提交 SHA。新建、重新打开、推送新提交、编辑 PR 或将草稿转为待审时，检测作业只申请 `pull-requests: read`，无需检出 PR 代码。
+
+在 PR 的 **Checks → Claude PR Detector / Scan PR for Claude** 查看注解，在运行摘要中查看署名、风格分和关键词引用。检测结果不阻断合并。新版本发布后，更新工作流中的 SHA 和版本注释即可切换版本。
 
 ## License
 
